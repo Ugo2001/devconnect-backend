@@ -22,8 +22,8 @@ class Command(BaseCommand):
         apply_changes = options["apply"]
 
         users = user_model.objects.annotate(
-            actual_following=Count("following"),
-            actual_followers=Count("followers"),
+            actual_following=Count("following", distinct=True),
+            actual_followers=Count("followers", distinct=True),
         )
 
         scanned = 0

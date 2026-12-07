@@ -1,6 +1,9 @@
 # apps/users/tests.py
 
 import pytest
+from io import StringIO
+
+from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -289,3 +292,107 @@ class TestFollowSystem:
         assert response.status_code == 200
         assert len(response.data) == 1
 
+
+
+
+
+
+@pytest.mark.django_db
+class TestReconcileFollowCounters:
+
+    def create_users(self):
+        users = [
+            User.objects.create_user(
+                username=f"counter-user-{i}",
+                email=f"counter-user-{i}@example.com",
+                password="pass123",
+            )
+            for i in range(4)
+        ]
+        return users
+
+    def create_follow_relationships(self, users):
+        user_a, user_b, user_c, user_d = users
+
+        Follow.objects.create(follower=user_a, following=user_b)
+        Follow.objects.create(follower=user_a, following=user_c)
+        Follow.objects.create(follower=user_b, following=user_a)
+        Follow.objects.create(follower=user_c, following=user_a)
+        Follow.objects.create(follower=user_d, following=user_a)
+        Follow.objects.create(follower=user_b, following=user_c)
+
+    def test_dry_run_detects_mismatches_without_changing_records(self):
+        users = self.create_users()
+        self.create_follow_relationships(users)
+
+        for user in users:
+            user.following_count = 0
+            user.followers_count = 0
+        User.objects.bulk_update(
+            users, ["following_count", "followers_count"]
+        )
+
+        output = StringIO()
+        call_command("reconcile_follow_counters", stdout=output)
+
+        assert "DRY RUN:" in output.getvalue()
+        assert "found 4 mismatches" in output.getvalue()
+
+        for user in users:
+            user.refresh_from_db()
+            assert user.following_count == 0
+            assert user.followers_count == 0
+
+    def test_apply_corrects_follow_counters(self):
+        users = self.create_users()
+        self.create_follow_relationships(users)
+
+        for user in users:
+            user.following_count = 0
+            user.followers_count = 0
+        User.objects.bulk_update(
+            users, ["following_count", "followers_count"]
+        )
+
+        output = StringIO()
+        call_command("reconcile_follow_counters", "--apply", stdout=output)
+
+        assert "updated 4 users" in output.getvalue()
+
+        expected_counts = [
+            (2, 3),
+            (2, 1),
+            (1, 2),
+            (1, 0),
+        ]
+
+        for user, (following, followers) in zip(users, expected_counts):
+            user.refresh_from_db()
+            assert user.following_count == following
+            assert user.followers_count == followers
+
+    def test_counts_are_not_inflated_by_multiple_relationships(self):
+        users = self.create_users()
+        self.create_follow_relationships(users)
+
+        output = StringIO()
+        call_command("reconcile_follow_counters", "--apply", stdout=output)
+
+        expected_counts = [
+            (2, 3),
+            (2, 1),
+            (1, 2),
+            (1, 0),
+        ]
+
+        for user, (following, followers) in zip(users, expected_counts):
+            user.refresh_from_db()
+            assert user.following_count == following
+            assert user.followers_count == followers
+
+    def test_empty_user_table_completes_successfully(self):
+        output = StringIO()
+        call_command("reconcile_follow_counters", stdout=output)
+
+        assert "scanned 0 users" in output.getvalue()
+        assert "found 0 mismatches" in output.getvalue()

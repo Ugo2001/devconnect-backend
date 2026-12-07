@@ -96,14 +96,23 @@ WSGI_APPLICATION = 'DevConnect.wsgi.application'
 ASGI_APPLICATION = 'DevConnect.asgi.application'
 
 # Database
-DATABASES = {
-    "default": dj_database_url.config(
-        default=os.getenv("DATABASE_URL"),
-        conn_max_age=600,
-        ssl_require=not DEBUG,
-    )
-}
+USE_LOCAL_DB = config("USE_LOCAL_DB", default=False, cast=bool)
 
+if USE_LOCAL_DB:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            config("LOCAL_DATABASE_URL"),
+            conn_max_age=600,
+        )
+    }
+else:
+    DATABASES = {
+        "default": dj_database_url.config(
+            default=os.getenv("DATABASE_URL"),
+            conn_max_age=600,
+            ssl_require=not DEBUG,
+        )
+    }
 # Redis-backed services are optional for the portfolio demo.
 # Without REDIS_URL, Django uses process-local cache and channel layers.
 REDIS_URL = os.getenv("REDIS_URL") or os.getenv("REDIS_PRIVATE_URL")
