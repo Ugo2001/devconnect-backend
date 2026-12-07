@@ -102,19 +102,43 @@ class UserViewSet(viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
-        """Delete only the authenticated user's own account."""
+        """Delete the authenticated user's account and reconcile follow counters."""
 
-        instance = self.get_object()
+        with transaction.atomic():
+            instance = self.get_object()
 
-        if instance != request.user:
-            return Response(
-                {
-                    'detail': 'You can only delete your own account.'
-                },
-                status=status.HTTP_403_FORBIDDEN
+            if instance != request.user:
+                return Response(
+                    {
+                        'detail': 'You can only delete your own account.'
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            affected_user_ids = set(
+                Follow.objects.filter(follower=instance)
+                .exclude(following=instance)
+                .values_list('following_id', flat=True)
+            )
+            affected_user_ids.update(
+                Follow.objects.filter(following=instance)
+                .exclude(follower=instance)
+                .values_list('follower_id', flat=True)
             )
 
-        return super().destroy(request, *args, **kwargs)
+            response = super().destroy(request, *args, **kwargs)
+
+            for user_id in affected_user_ids:
+                User.objects.filter(pk=user_id).update(
+                    following_count=Follow.objects.filter(
+                        follower_id=user_id
+                    ).count(),
+                    followers_count=Follow.objects.filter(
+                        following_id=user_id
+                    ).count()
+                )
+
+            return response
 
     @action(detail=False, methods=['get'])
     def me(self, request):
