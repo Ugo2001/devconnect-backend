@@ -101,6 +101,21 @@ class UserViewSet(viewsets.ModelViewSet):
 
         return super().update(request, *args, **kwargs)
 
+    def destroy(self, request, *args, **kwargs):
+        """Delete only the authenticated user's own account."""
+
+        instance = self.get_object()
+
+        if instance != request.user:
+            return Response(
+                {
+                    'detail': 'You can only delete your own account.'
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        return super().destroy(request, *args, **kwargs)
+
     @action(detail=False, methods=['get'])
     def me(self, request):
         """Get the current user's profile."""
