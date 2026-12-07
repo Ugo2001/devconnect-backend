@@ -45,10 +45,10 @@ jobs:
       DB_PASSWORD: postgres123
       DB_HOST: localhost
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
-      REDIS_HOST: redis
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/0
+      REDIS_HOST: localhost
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       DEBUG: True
       ALLOWED_HOSTS: localhost, 127.0.0.1
@@ -74,12 +74,19 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
     
-    - name: wait for redis to be ready
+    - name: Wait for Redis to be ready
       run: |
-        until redis-cli -h redis ping; do
-          echo "Waiting for Redis..."
+        for attempt in {1..60}; do
+          if redis-cli -h localhost -p 6379 ping; then
+            echo "Redis is ready."
+            exit 0
+          fi
+          echo "Waiting for Redis... (attempt ${attempt}/60)"
           sleep 1
         done
+        echo "Redis did not become ready within 60 seconds."
+        exit 1
+
     - name: Run linting
       run: |
         pip install flake8
@@ -96,7 +103,7 @@ jobs:
         REDIS_URL: redis://localhost:6379/0
         CELERY_BROKER_URL: redis://localhost:6379/0
         CELERY_RESULT_BACKEND: redis://localhost:6379/0
-        REDIS_HOST: redis
+        REDIS_HOST: localhost
         SECRET_KEY: ${{ secrets.SECRET_KEY }}
         DEBUG: True
         ALLOWED_HOSTS: localhost, 127.0.0.1
@@ -110,10 +117,10 @@ jobs:
         DB_PASSWORD: postgres123
         DB_HOST: localhost
         DB_PORT: 5432
-        REDIS_URL: redis://redis:6379/0
-        CELERY_BROKER_URL: redis://redis:6379/0
-        CELERY_RESULT_BACKEND: redis://redis:6379/0
-        REDIS_HOST: redis
+        REDIS_URL: redis://localhost:6379/0
+        CELERY_BROKER_URL: redis://localhost:6379/0
+        CELERY_RESULT_BACKEND: redis://localhost:6379/0
+        REDIS_HOST: localhost
         SECRET_KEY: ${{ secrets.SECRET_KEY }}
         DEBUG: True
         ALLOWED_HOSTS: localhost, 127.0.0.1
