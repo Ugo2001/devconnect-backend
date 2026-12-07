@@ -76,16 +76,25 @@ jobs:
     
     - name: Wait for Redis to be ready
       run: |
-        for attempt in {1..60}; do
-          if redis-cli -h localhost -p 6379 ping; then
-            echo "Redis is ready."
-            exit 0
-          fi
-          echo "Waiting for Redis... (attempt ${attempt}/60)"
-          sleep 1
-        done
-        echo "Redis did not become ready within 60 seconds."
-        exit 1
+        python - <<'PY'
+        import socket
+        import time
+
+        for attempt in range(1, 61):
+            try:
+                with socket.create_connection(("127.0.0.1", 6379), timeout=2) as connection:
+                    connection.sendall(b"*1\\r\\n$4\\r\\nPING\\r\\n")
+                    response = connection.recv(1024)
+                    if response.startswith(b"+PONG"):
+                        print("Redis is ready.")
+                        break
+                    raise RuntimeError(f"Unexpected Redis response: {response!r}")
+            except (OSError, RuntimeError) as error:
+                print(f"Waiting for Redis... (attempt {attempt}/60): {error}")
+                if attempt == 60:
+                    raise SystemExit("Redis did not become ready within 60 seconds.")
+                time.sleep(1)
+        PY
 
     - name: Run linting
       run: |
