@@ -116,6 +116,39 @@ class TestUserProfile:
         assert user.bio == 'Updated bio'
         assert user.profile.job_title == 'Software Engineer'
     
+    def test_cannot_delete_other_user(self, api_client):
+        """Test that users cannot delete another user's account."""
+        user1 = User.objects.create_user(
+            username='user1',
+            email='user1@example.com',
+            password='pass123'
+        )
+        user2 = User.objects.create_user(
+            username='user2',
+            email='user2@example.com',
+            password='pass123'
+        )
+
+        api_client.force_authenticate(user=user1)
+        response = api_client.delete(f'/api/users/{user2.id}/')
+
+        assert response.status_code == 403
+        assert User.objects.filter(pk=user2.pk).exists()
+
+    def test_can_delete_own_account(self, api_client):
+        """Test that users can delete their own account."""
+        user = User.objects.create_user(
+            username='delete-me',
+            email='delete-me@example.com',
+            password='pass123'
+        )
+
+        api_client.force_authenticate(user=user)
+        response = api_client.delete(f'/api/users/{user.id}/')
+
+        assert response.status_code == 204
+        assert not User.objects.filter(pk=user.pk).exists()
+
     def test_cannot_update_other_user(self, api_client):
         """Test that users cannot update other users' profiles"""
         user1 = User.objects.create_user(username='user1', email='user1@example.com', password='pass123')
