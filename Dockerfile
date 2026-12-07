@@ -1,29 +1,19 @@
 FROM python:3.11-slim
 
-# Set environment variables
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DJANGO_SETTINGS_MODULE=DevConnect.settings
 
-# Set work directory
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    postgresql-client \
-    gcc \
-    python3-dev \
-    musl-dev \
-    && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+RUN python -m pip install --upgrade pip && pip install -r requirements.txt
 
-# Install Python dependencies
-COPY requirements.txt /app/
-RUN pip install --upgrade pip && pip install -r requirements.txt
+COPY . .
 
-# Copy project
-COPY . /app/
+EXPOSE 8000
 
-# Collect static files
-RUN python manage.py collectstatic --noinput || true
-
-# Run migrations
-CMD ["gunicorn", "DevConnect.wsgi:application", "--bind", "0.0.0.0:8000"]
+# Run migrations and collect static assets at container startup, then serve
+# the Django ASGI application so the Channels routing remains available.
+CMD ["sh", "-c", "python manage.py migrate && python manage.py collectstatic --noinput && exec daphne -b 0.0.0.0 -p ${PORT:-8000} DevConnect.asgi:application"]
