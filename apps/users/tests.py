@@ -149,6 +149,63 @@ class TestUserProfile:
         assert response.status_code == 204
         assert not User.objects.filter(pk=user.pk).exists()
 
+    def test_account_deletion_reconciles_follow_counters(self, api_client):
+        """Deleting an account leaves surviving users' counters in sync."""
+        deleted_user = User.objects.create_user(
+            username='deleted-user',
+            email='deleted-user@example.com',
+            password='pass123'
+        )
+        follower = User.objects.create_user(
+            username='follower',
+            email='follower@example.com',
+            password='pass123'
+        )
+        followed = User.objects.create_user(
+            username='followed',
+            email='followed@example.com',
+            password='pass123'
+        )
+        other_user = User.objects.create_user(
+            username='other-user',
+            email='other-user@example.com',
+            password='pass123'
+        )
+
+        # Relationships involving the account being deleted.
+        Follow.objects.create(follower=follower, following=deleted_user)
+        Follow.objects.create(follower=deleted_user, following=followed)
+
+        # Unrelated relationships must remain reflected in the counters.
+        Follow.objects.create(follower=followed, following=other_user)
+        Follow.objects.create(follower=other_user, following=follower)
+
+        follower.following_count = 1
+        follower.followers_count = 1
+        followed.following_count = 1
+        followed.followers_count = 1
+        other_user.following_count = 1
+        other_user.followers_count = 1
+        User.objects.bulk_update(
+            [follower, followed, other_user],
+            ['following_count', 'followers_count']
+        )
+
+        api_client.force_authenticate(user=deleted_user)
+        response = api_client.delete(f'/api/users/{deleted_user.id}/')
+
+        assert response.status_code == 204
+        assert not User.objects.filter(pk=deleted_user.pk).exists()
+
+        for user in (follower, followed, other_user):
+            user.refresh_from_db()
+            assert user.following_count == Follow.objects.filter(
+                follower=user
+            ).count()
+            assert user.followers_count == Follow.objects.filter(
+                following=user
+            ).count()
+
     def test_cannot_update_other_user(self, api_client):
         """Test that users cannot update other users' profiles"""
         user1 = User.objects.create_user(username='user1', email='user1@example.com', password='pass123')
