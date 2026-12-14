@@ -45,10 +45,11 @@ jobs:
       DB_PASSWORD: postgres123
       DB_HOST: localhost
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
-      REDIS_HOST: redis
+      DATABASE_URL: postgres://postgres:postgres123@localhost:5432/DevConnect_db
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/0
+      REDIS_HOST: localhost
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       DEBUG: True
       ALLOWED_HOSTS: localhost, 127.0.0.1
@@ -74,12 +75,28 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
     
-    - name: wait for redis to be ready
+    - name: Wait for Redis to be ready
       run: |
-        until redis-cli -h redis ping; do
-          echo "Waiting for Redis..."
-          sleep 1
-        done
+        python - <<'PY'
+        import socket
+        import time
+
+        for attempt in range(1, 61):
+            try:
+                with socket.create_connection(("127.0.0.1", 6379), timeout=2) as connection:
+                    connection.sendall(b"*1\r\n$4\r\nPING\r\n")
+                    response = connection.recv(1024)
+                    if response.startswith(b"+PONG"):
+                        print("Redis is ready.")
+                        break
+                    raise RuntimeError(f"Unexpected Redis response: {response!r}")
+            except (OSError, RuntimeError) as error:
+                print(f"Waiting for Redis... (attempt {attempt}/60): {error}")
+                if attempt == 60:
+                    raise SystemExit("Redis did not become ready within 60 seconds.")
+                time.sleep(1)
+        PY
+
     - name: Run linting
       run: |
         pip install flake8
@@ -96,7 +113,7 @@ jobs:
         REDIS_URL: redis://localhost:6379/0
         CELERY_BROKER_URL: redis://localhost:6379/0
         CELERY_RESULT_BACKEND: redis://localhost:6379/0
-        REDIS_HOST: redis
+        REDIS_HOST: localhost
         SECRET_KEY: ${{ secrets.SECRET_KEY }}
         DEBUG: True
         ALLOWED_HOSTS: localhost, 127.0.0.1
@@ -110,10 +127,10 @@ jobs:
         DB_PASSWORD: postgres123
         DB_HOST: localhost
         DB_PORT: 5432
-        REDIS_URL: redis://redis:6379/0
-        CELERY_BROKER_URL: redis://redis:6379/0
-        CELERY_RESULT_BACKEND: redis://redis:6379/0
-        REDIS_HOST: redis
+        REDIS_URL: redis://localhost:6379/0
+        CELERY_BROKER_URL: redis://localhost:6379/0
+        CELERY_RESULT_BACKEND: redis://localhost:6379/0
+        REDIS_HOST: localhost
         SECRET_KEY: ${{ secrets.SECRET_KEY }}
         DEBUG: True
         ALLOWED_HOSTS: localhost, 127.0.0.1

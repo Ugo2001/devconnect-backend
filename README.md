@@ -1,112 +1,76 @@
-readme = """
-# DevConnect - Developer Community Platform
+# DevConnect — Backend API
 
-A full-featured developer networking platform built with Django, React, PostgreSQL, and Redis.
+Django REST Framework API for the DevConnect developer-community application. The React client is maintained in the companion repository: [devconnect-frontend](https://github.com/Ugo2001/devconnect-frontend).
 
-## Features
+## Application modules
 
-- 🔐 User authentication with OAuth and JWT
-- 📝 Markdown editor for blog posts with syntax highlighting
-- 💬 Real-time notifications using WebSockets
-- 🔍 Advanced search with full-text search capabilities
-- 🎯 RESTful API with pagination and filtering
-- 👥 Role-based access control (RBAC)
-- 📊 Code snippet sharing with syntax highlighting
-- ⚡ Redis caching for improved performance
+The repository contains API modules for user accounts and profiles, posts and comments, code snippets, and persistent notifications. It also contains Channels/WebSocket and Celery integrations; those optional runtime paths have not yet been validated end to end for the public portfolio demo.
 
-## Tech Stack
+## Technology
 
-- **Backend:** Django 4.2, Django REST Framework
-- **Database:** PostgreSQL with full-text search
-- **Cache:** Redis
-- **Real-time:** Django Channels (WebSockets)
-- **Task Queue:** Celery
-- **Storage:** AWS S3 (optional)
-- **Frontend:** React (separate repo/folder)
-- **Deployment:** Docker, Docker Compose
+- Python 3.11
+- Django and Django REST Framework
+- PostgreSQL
+- Django Channels and Daphne
+- Redis and Celery integrations
 
-## Setup Instructions
+## Local setup
 
-### Prerequisites
-
-- Python 3.11+
-- Docker and Docker Compose
-- PostgreSQL 15+ (if running locally)
-- Redis (if running locally)
-
-### Quick Start with Docker
-
-1. Clone the repository
-2. Copy `.env.example` to `.env` and update values
-3. Run: `docker-compose up --build`
-4. Access the API at `http://localhost:8000`
-
-### Local Development Setup
-
-1. Create virtual environment:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\\Scripts\\activate
-   ```
-
+1. Create and activate a Python virtual environment.
 2. Install dependencies:
+
    ```bash
    pip install -r requirements.txt
    ```
 
-3. Setup PostgreSQL and Redis (ensure they're running)
+3. Copy `.env.example` to `.env`. Set a unique `SECRET_KEY` and a PostgreSQL `DATABASE_URL`.
+4. Apply migrations and start the development server:
 
-4. Copy `.env.example` to `.env` and configure
-
-5. Run migrations:
    ```bash
    python manage.py migrate
-   ```
-
-6. Create superuser:
-   ```bash
-   python manage.py createsuperuser
-   ```
-
-7. Run development server:
-   ```bash
    python manage.py runserver
    ```
 
-8. In separate terminals, run Celery:
-   ```bash
-   celery -A devconnect worker -l info
-   celery -A devconnect beat -l info
-   ```
+For local WebSocket development, configure Redis and set `REDIS_URL`. The in-memory Channels fallback is intended only for a single-process demo or development environment.
 
-## API Documentation
+## Portfolio deployment on Render
 
-Once running, visit:
-- Admin panel: `http://localhost:8000/admin/`
-- API root: `http://localhost:8000/api/`
-- API docs: `http://localhost:8000/api/docs/` (if configured)
+Create a Docker web service from this repository, using the repository root as the Docker build context. The Dockerfile installs dependencies, applies migrations, collects static assets, and starts the ASGI application with Daphne on the platform-provided `PORT`.
 
-## Testing
+Configure these environment variables in the hosting provider:
 
-Run tests with pytest:
+| Variable | Description |
+|---|---|
+| `SECRET_KEY` | A newly generated private Django secret |
+| `DEBUG` | Set to `False` |
+| `DATABASE_URL` | PostgreSQL connection URL from the database provider |
+| `ALLOWED_HOSTS` | Backend hostname, without scheme |
+| `FRONTEND_URL` | Deployed frontend origin, including `https://` |
+| `CORS_ALLOWED_ORIGINS` | Deployed frontend origin, including `https://` |
+| `CSRF_TRUSTED_ORIGINS` | Deployed frontend origin, including `https://` |
+| `REDIS_URL` | Optional; omit for process-local cache and Channels fallback |
+
+Do not commit production environment values. Configure them only in the hosting provider's environment-variable interface.
+
+## API routes
+
+The URL configuration includes the API root, admin, JWT token and refresh routes, and the users, posts, snippets, and notifications endpoints. Consult `DevConnect/urls.py` and the individual app URL modules for exact route definitions.
+
+## Demo limitations to disclose
+
+- Use synthetic or non-sensitive data only.
+- Without separately configured object storage, uploaded avatars and post images are stored on the application filesystem. Such files may not survive redeployments or instance replacement.
+- The web container does not start Celery workers or Celery Beat; scheduled digest and cleanup tasks therefore do not run in this setup.
+- Real-time WebSocket notification delivery has not been verified end to end with the React JWT authentication flow.
+- A free hosting instance may sleep when idle, so its first request after inactivity may be delayed.
+- This portfolio deployment configuration is not a production-readiness or security audit.
+
+## Tests
+
+Run the configured backend tests with:
+
 ```bash
 pytest
-pytest --cov=apps  # With coverage
 ```
 
-## Project Structure
-
-See the code artifact for complete project structure details.
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Write/update tests
-5. Submit a pull request
-
-## License
-
-MIT License
-"""
+A successful image build is not a substitute for testing the live registration, login, profile, post, snippet, and notification flows.

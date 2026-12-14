@@ -16,14 +16,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Security settings
 SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
-ALLOWED_HOSTS = config('ALLOWED_HOSTS',default='devconnect-backend-production-d374.up.railway.app, localhost, 127.0.0.1').split(',')
-# Then strip whitespace from each host
-ALLOWED_HOSTS = [host.strip() for host in ALLOWED_HOSTS]
+def env_list(name, default=""):
+    """Read a comma-separated environment variable as a clean list."""
+    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
-CSRF_TRUSTED_ORIGINS = [
-    'https://devconnect-backend-production-d374.up.railway.app',
-    'https://devconnect-frontend-production.up.railway.app/',
-]
+
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
+render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+if render_hostname and render_hostname not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(render_hostname)
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(FRONTEND_URL)
 
 # Application definition
 INSTALLED_APPS = [
@@ -90,74 +96,68 @@ WSGI_APPLICATION = 'DevConnect.wsgi.application'
 ASGI_APPLICATION = 'DevConnect.asgi.application'
 
 # Database
-DATABASES = {
-    'default': dj_database_url.config(
-        default=os.getenv('DATABASE_URL')
-    )
-}
-# Redis URL - Railway provides this as REDIS_URL or REDIS_PRIVATE_URL
+USE_LOCAL_DB = config("USE_LOCAL_DB", default=False, cast=bool)
+
+if USE_LOCAL_DB:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            config("LOCAL_DATABASE_URL"),
+            conn_max_age=600,
+        )
+    }
+else:
+    DATABASES = {
+        "default": dj_database_url.config(
+            default=os.getenv("DATABASE_URL"),
+            conn_max_age=600,
+            ssl_require=not DEBUG,
+        )
+    }
+# Redis-backed services are optional for the portfolio demo.
+# Without REDIS_URL, Django uses process-local cache and channel layers.
 REDIS_URL = os.getenv("REDIS_URL") or os.getenv("REDIS_PRIVATE_URL")
 
-# Fallback to constructing URL from host/port
-if not REDIS_URL:
-    REDIS_HOST = config('REDIS_HOST', default='127.0.0.1')
-    REDIS_PORT = config('REDIS_PORT', default=6379, cast=int)
-    REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/1"
-
-# Parse Redis URL for Channels (it needs host/port tuple)
-def parse_redis_url(url):
-    """Parse redis://host:port/db format into (host, port)"""
-    try:
-        from urllib.parse import urlparse
-        parsed = urlparse(url)
-        host = parsed.hostname or '127.0.0.1'
-        port = parsed.port or 6379
-        return (host, port)
-    except Exception:
-        return ('127.0.0.1', 6379)
-
-# Cache configuration with graceful degradation
-CACHES = {
-    'default': {
-        'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': REDIS_URL,
-        'OPTIONS': {
-            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
-            'SOCKET_CONNECT_TIMEOUT': 5,
-            'SOCKET_TIMEOUT': 5,
-            'CONNECTION_POOL_KWARGS': {
-                'max_connections': 50,
-                'retry_on_timeout': True,
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "SOCKET_CONNECT_TIMEOUT": 5,
+                "SOCKET_TIMEOUT": 5,
+                "CONNECTION_POOL_KWARGS": {
+                    "max_connections": 50,
+                    "retry_on_timeout": True,
+                },
+                "IGNORE_EXCEPTIONS": True,
             },
-            'IGNORE_EXCEPTIONS': True,  # Don't crash if Redis is down
-        },
-        'KEY_PREFIX': 'devconnect',
-        'TIMEOUT': 300,  # 5 minutes default
-    }
-}
-
-# Channels configuration - use same Redis instance
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels_redis.core.RedisChannelLayer',
-        'CONFIG': {
-            "hosts": [REDIS_URL],  # Use full URL instead of tuple
-            "capacity": 1500,
-            "expiry": 10,
-        },
-    },
-}
-
-# Optional: Fallback to in-memory channels for local development without Redis
-if not REDIS_URL or REDIS_URL == "redis://127.0.0.1:6379/1":
-    USE_IN_MEMORY_CHANNELS = config('USE_IN_MEMORY_CHANNELS', default=False, cast=bool)
-    if USE_IN_MEMORY_CHANNELS:
-        CHANNEL_LAYERS = {
-            "default": {
-                "BACKEND": "channels.layers.InMemoryChannelLayer"
-            }
+            "KEY_PREFIX": "devconnect",
+            "TIMEOUT": 300,
         }
-        print("⚠️  Using in-memory channel layer (WebSockets won't work across workers)")
+    }
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            "CONFIG": {
+                "hosts": [REDIS_URL],
+                "capacity": 1500,
+                "expiry": 10,
+            },
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "devconnect-portfolio-demo",
+        }
+    }
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels.layers.InMemoryChannelLayer",
+        }
+    }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -176,7 +176,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_DIRS = [BASE_DIR / 'static']
+STATICFILES_DIRS = [BASE_DIR / "static"] if (BASE_DIR / "static").exists() else []
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 # Add these to exempt certain URLs from redirects
@@ -236,14 +236,12 @@ SIMPLE_JWT = {
 }
 
 # CORS settings
-CORS_ALLOWED_ORIGINS = [
-    "https://devconnect-frontend-production.up.railway.app",
-    "http://localhost:8000",
-    "http://127.0.0.1:8000",
-    "http://localhost:5173",  
-    "http://127.0.0.1:5173", 
-    "https://devconnect-backend-production-d374.up.railway.app",
-]
+CORS_ALLOWED_ORIGINS = env_list(
+    "CORS_ALLOWED_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173",
+)
+if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(FRONTEND_URL)
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
     'accept',
@@ -258,8 +256,8 @@ CORS_ALLOW_HEADERS = [
 ]
 
 # Celery Configuration
-CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='redis://localhost:6379/0')
-CELERY_RESULT_BACKEND = config('CELERY_RESULT_BACKEND', default='redis://localhost:6379/0')
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL") or REDIS_URL
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND") or REDIS_URL
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -282,14 +280,17 @@ SOCIAL_AUTH_REDIRECT_IS_HTTPS = True
 SOCIAL_AUTH_LOGIN_REDIRECT_URL = '/api/'
 SOCIAL_AUTH_SANITIZE_REDIRECTS = False
 
-# Email configuration
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
-EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
+# Email configuration. Use the console backend until SMTP credentials are supplied.
+EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
+EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
 EMAIL_USE_TLS = True
-EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
-EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
-DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
+EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+DEFAULT_FROM_EMAIL = EMAIL_HOST_USER or "devconnect@localhost"
 
 # Security settings for production
 if not DEBUG:
@@ -306,36 +307,31 @@ if not DEBUG:
     #SECURE_HSTS_PRELOAD = True
 
 
-# Logging
+# Log to the platform's standard output/error streams.
 LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'formatters': {
-        'verbose': {
-            'format': '{levelname} {asctime} {module} {message}',
-            'style': '{',
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "{levelname} {asctime} {module} {message}",
+            "style": "{",
         },
     },
-    'handlers': {
-        'console': {
-            'class': 'logging.StreamHandler',
-            'formatter': 'verbose',
-        },
-        'file': {
-            'class': 'logging.FileHandler',
-            'filename': BASE_DIR / 'debug.log',
-            'formatter': 'verbose',
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
         },
     },
-    'root': {
-        'handlers': ['console', 'file'],
-        'level': 'INFO',
+    "root": {
+        "handlers": ["console"],
+        "level": "INFO",
     },
-    'loggers': {
-        'django': {
-            'handlers': ['console', 'file'],
-            'level': 'INFO',
-            'propagate': False,
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
         },
     },
 }

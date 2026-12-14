@@ -1,0 +1,26 @@
+# Git and local tooling
+.git/
+.github/
+.vscode/
+.idea/
+
+# Python environments and caches
+.venv/
+venv/
+venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+debug.log
+*.log
+db.sqlite3
+media/
+staticfiles/
+celerybeat-schedule*
