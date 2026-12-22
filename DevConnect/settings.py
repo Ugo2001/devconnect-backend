@@ -28,6 +28,14 @@ if render_hostname and render_hostname not in ALLOWED_HOSTS:
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+LOCAL_FRONTEND_ORIGINS = [
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+]
+
+for origin in LOCAL_FRONTEND_ORIGINS:
+    if origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(origin)
 if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(FRONTEND_URL)
 
@@ -46,6 +54,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'django_filters',
     'channels',
     'social_django',
@@ -57,6 +66,7 @@ INSTALLED_APPS = [
     'apps.posts',
     'apps.snippets',
     'apps.notifications',
+    'apps.messaging',
 ]
 
 MIDDLEWARE = [
@@ -94,6 +104,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'DevConnect.wsgi.application'
 ASGI_APPLICATION = 'DevConnect.asgi.application'
+
 
 # Database
 USE_LOCAL_DB = config("USE_LOCAL_DB", default=False, cast=bool)
@@ -197,10 +208,12 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Custom user model
 AUTH_USER_MODEL = 'users.User'
 
+
 # REST Framework configuration
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
@@ -221,6 +234,7 @@ REST_FRAMEWORK = {
         'user': '1000/hour',
     },
 }
+
 
 # JWT Configuration
 SIMPLE_JWT = {
@@ -256,8 +270,8 @@ CORS_ALLOW_HEADERS = [
 ]
 
 # Celery Configuration
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL") or REDIS_URL
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND") or REDIS_URL
+CELERY_BROKER_URL = None
+CELERY_RESULT_BACKEND = None
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -276,9 +290,9 @@ SOCIAL_AUTH_GITHUB_KEY = config('GITHUB_CLIENT_ID', default='')
 SOCIAL_AUTH_GITHUB_SECRET = config('GITHUB_CLIENT_SECRET', default='')
 SOCIAL_AUTH_GITHUB_SCOPE = ['user:email']
 
-SOCIAL_AUTH_REDIRECT_IS_HTTPS = True
-SOCIAL_AUTH_LOGIN_REDIRECT_URL = '/api/'
-SOCIAL_AUTH_SANITIZE_REDIRECTS = False
+SOCIAL_AUTH_REDIRECT_IS_HTTPS = not DEBUG
+SOCIAL_AUTH_LOGIN_REDIRECT_URL = "http://127.0.0.1:8080/#home"
+SOCIAL_AUTH_SANITIZE_REDIRECTS = True
 
 # Email configuration. Use the console backend until SMTP credentials are supplied.
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")

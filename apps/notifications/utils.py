@@ -1,61 +1,126 @@
+
 # ============================================================================
 # apps/notifications/utils.py
 # ============================================================================
 
-from channels.layers import get_channel_layer
+import json
+
+from rest_framework.renderers import JSONRenderer
 from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+
 from .models import Notification
 from .serializers import NotificationSerializer
 
 
-def send_notification_to_user(user_id, notification):
-    """Send notification to user via WebSocket"""
+def _send_to_user_group(user_id, event):
+    """Send an event to an authenticated user's notification group."""
     try:
         channel_layer = get_channel_layer()
+
+        if channel_layer is None:
+            return False
+
         async_to_sync(channel_layer.group_send)(
-            f"user_{user_id}",
+            f"notifications_{user_id}",
+            event,
+        )
+        return True
+
+    except Exception as exc:
+        print(f"WebSocket event delivery failed for user {user_id}: {exc}")
+        return False
+
+
+def send_notification_to_user(user_id, notification):
+    """Send a serialized notification to a user via WebSocket."""
+    try:
+        serialized_notification = json.loads(
+            JSONRenderer().render(
+                NotificationSerializer(notification).data
+            )
+        ).data
+
+        return _send_to_user_group(
+            user_id,
             {
                 "type": "notification_message",
-                "notification": notification,
-            }
+                "notification": dict(serialized_notification),
+            },
         )
-    except Exception as e:
-        # Redis not available - skip WebSocket notification
-        print(f"WebSocket notification failed: {e}")
-        pass
+
+    except Exception as exc:
+        print(f"WebSocket notification serialization failed: {exc}")
+        return False
 
 
-def create_notification(recipient, sender=None, notification_type=None, title=None, message=None, link='', data=None, **kwargs):
-    """Create a notification and send via WebSocket
-    
-    Accepts both formats:
-    - New: create_notification(recipient, sender, notification_type, title, message, link, data)
-    - Old: create_notification(recipient, actor=..., verb=..., target=..., action_object=...)
+def update_unread_count(user_id):
+    """Broadcast the user's current unread notification count."""
+    try:
+        count = Notification.objects.filter(
+            recipient_id=user_id,
+            is_read=False,
+        ).count()
+
+        return _send_to_user_group(
+            user_id,
+            {
+                "type": "unread_count_update",
+                "count": count,
+            },
+        )
+
+    except Exception as exc:
+        print(f"Unread count update failed for user {user_id}: {exc}")
+        return False
+
+
+def create_notification(
+    recipient,
+    sender=None,
+    notification_type=None,
+    title=None,
+    message=None,
+    link="",
+    data=None,
+    **kwargs,
+):
     """
-    from apps.notifications.models import Notification
-    
+    Create a notification and attempt WebSocket delivery.
+
+    Supports the newer argument format and selected legacy keywords:
+    actor, verb, target, and action_object.
+    """
+
     if data is None:
         data = {}
-    
-    # Handle old format with actor/verb/target
-    if 'actor' in kwargs:
-        sender = kwargs['actor']
-    if 'verb' in kwargs and not title:
-        title = kwargs['verb'].title()
-        message = kwargs['verb']
-    if 'target' in kwargs and not link:
-        target = kwargs['target']
-        if hasattr(target, 'slug'):
-            link = f'/{target.__class__.__name__.lower()}s/{target.slug}'
-    
-    # Ensure required fields
+
+    # Handle legacy actor/verb/target arguments.
+    if "actor" in kwargs:
+        sender = kwargs["actor"]
+
+    if "verb" in kwargs and not title:
+        title = kwargs["verb"].title()
+        message = kwargs["verb"]
+
+    if "target" in kwargs and not link:
+        target = kwargs["target"]
+
+        if hasattr(target, "slug"):
+            link = (
+                f"/{target.__class__.__name__.lower()}s/"
+                f"{target.slug}"
+            )
+
     if not notification_type:
-        notification_type = 'system'
+        notification_type = "system"
+
     if not title:
-        title = 'New Notification'
+        title = "New Notification"
+
     if not message:
-        message = 'You have a new notification'
-    
+        message = "You have a new notification"
+
     notification = Notification.objects.create(
         recipient=recipient,
         sender=sender,
@@ -65,37 +130,9 @@ def create_notification(recipient, sender=None, notification_type=None, title=No
         link=link,
         data=data,
     )
-    
-    # Try to send WebSocket, but don't fail if Redis unavailable
-    try:
-        send_notification_to_user(recipient.id, notification)
-    except Exception as e:
-        print(f"Failed to send WebSocket notification: {e}")
-        pass
-    
+
+    # Database creation remains successful even if WebSocket delivery fails.
+    send_notification_to_user(recipient.id, notification)
+    update_unread_count(recipient.id)
+
     return notification
-
-
-def update_unread_count(user_id):
-    """
-    Send updated unread count to user
-    """
-    from .models import Notification
-    
-    channel_layer = get_channel_layer()
-    group_name = f'notifications_{user_id}'
-    
-    # Get unread count
-    count = Notification.objects.filter(
-        recipient_id=user_id,
-        is_read=False
-    ).count()
-    
-    # Send to group
-    async_to_sync(channel_layer.group_send)(
-        group_name,
-        {
-            'type': 'unread_count_update',
-            'count': count
-        }
-    )

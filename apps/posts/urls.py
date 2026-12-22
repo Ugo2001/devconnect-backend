@@ -17,6 +17,8 @@ urlpatterns = [
     # Comments
     path('comments/', CommentViewSet.as_view({'get': 'list', 'post': 'create'}), name='comment-list'),
     path('comments/<int:pk>/', CommentViewSet.as_view({'get': 'retrieve', 'put': 'update', 'patch': 'partial_update', 'delete': 'destroy'}), name='comment-detail'),
+    path('comments/<int:pk>/like/', CommentViewSet.as_view({'post': 'like'}), name='comment-like'),
+    path('comments/<int:pk>/unlike/', CommentViewSet.as_view({'post': 'unlike'}), name='comment-unlike'),
     
     # Tags
     path('tags/', TagViewSet.as_view({'get': 'list'}), name='tag-list'),

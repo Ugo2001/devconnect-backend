@@ -75,50 +75,338 @@ class TestUserAuthentication:
         assert response.data['username'] == 'testuser'
 
 
+
+
+@pytest.mark.django_db
+class TestSessionAuthentication:
+
+    @pytest.fixture
+    def user(self):
+        return User.objects.create_user(
+            username='sessionuser',
+            email='session@example.com',
+            password='sessionpass123',
+            first_name='Session',
+            last_name='User',
+        )
+
+    @pytest.fixture
+    def api_client(self):
+        return APIClient(enforce_csrf_checks=True)
+
+    def get_csrf_token(self, api_client):
+        """Obtain a CSRF cookie and return its value."""
+        response = api_client.get('/api/auth/session/status/')
+
+        assert response.status_code == 200
+        assert 'csrftoken' in api_client.cookies
+
+        return api_client.cookies['csrftoken'].value
+
+    def test_session_login_creates_authenticated_session(
+        self, api_client, user
+    ):
+        """Valid credentials establish a Django session."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert response.status_code == 200
+        assert response.json()['authenticated'] is True
+        assert response.json()['user']['username'] == 'sessionuser'
+        assert 'sessionid' in api_client.cookies
+        assert response.json()['csrf_token']
+
+    def test_session_login_rejects_invalid_credentials(
+        self, api_client, user
+    ):
+        """Invalid credentials must not establish a session."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'wrong-password',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert response.status_code == 401
+        assert response.json()['detail'] == 'Invalid username or password.'
+        assert 'sessionid' not in api_client.cookies
+
+    def test_session_persists_across_requests(
+        self, api_client, user
+    ):
+        """The session cookie authenticates subsequent requests."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        login_response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert login_response.status_code == 200
+
+        status_response = api_client.get(
+            '/api/auth/session/status/'
+        )
+
+        assert status_response.status_code == 200
+        assert status_response.json()['authenticated'] is True
+        assert status_response.json()['user']['username'] == 'sessionuser'
+
+    def test_session_authentication_works_with_drf(
+        self, api_client, user
+    ):
+        """DRF accepts the Django session cookie."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        login_response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert login_response.status_code == 200
+
+        response = api_client.get('/api/users/me/')
+
+        assert response.status_code == 200
+        assert response.json()['username'] == 'sessionuser'
+
+    def test_session_login_requires_csrf(self, api_client, user):
+        """Login requests without a valid CSRF token are rejected."""
+        self.get_csrf_token(api_client)
+
+        response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+        )
+
+        assert response.status_code == 403
+
+    def test_session_logout_invalidates_session(
+        self, api_client, user
+    ):
+        """Logout invalidates the authenticated Django session."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        login_response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert login_response.status_code == 200
+
+        logout_response = api_client.post(
+            '/api/auth/session/logout/',
+            {},
+            format='json',
+            HTTP_X_CSRFTOKEN=login_response.json()['csrf_token'],
+        )
+
+        assert logout_response.status_code == 200
+        assert logout_response.json()['authenticated'] is False
+
+        status_response = api_client.get(
+            '/api/auth/session/status/'
+        )
+
+        assert status_response.status_code == 200
+        assert status_response.json()['authenticated'] is False
+
+        protected_response = api_client.get('/api/users/me/')
+
+        assert protected_response.status_code == 401
+
+    def test_session_logout_requires_csrf(
+        self, api_client, user
+    ):
+        """Logout requests without a valid CSRF token are rejected."""
+        csrf_token = self.get_csrf_token(api_client)
+
+        login_response = api_client.post(
+            '/api/auth/session/login/',
+            {
+                'username': 'sessionuser',
+                'password': 'sessionpass123',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        assert login_response.status_code == 200
+
+        response = api_client.post(
+            '/api/auth/session/logout/',
+            {},
+            format='json',
+        )
+
+        assert response.status_code == 403
+
+        status_response = api_client.get(
+            '/api/auth/session/status/'
+        )
+
+        assert status_response.json()['authenticated'] is True
+
+
+
 @pytest.mark.django_db
 class TestUserProfile:
-    
+
     @pytest.fixture
     def api_client(self):
         return APIClient()
-    
+
     @pytest.fixture
     def user(self):
         user = User.objects.create_user(
             username='testuser',
             email='test@example.com',
-            password='testpass123'
+            password='testpass123',
+            first_name='Test',
+            last_name='User',
         )
         UserProfile.objects.create(user=user)
         return user
-    
+
     def test_get_user_profile(self, api_client, user):
-        """Test retrieving user profile"""
+        """Test retrieving user profile."""
         api_client.force_authenticate(user=user)
+
         response = api_client.get(f'/api/users/{user.id}/')
+
         assert response.status_code == 200
         assert response.data['username'] == 'testuser'
-    
-    def test_update_user_profile(self, api_client, user):
-        """Test updating user profile"""
+
+    def test_me_returns_extended_profile_fields(self, api_client, user):
+        """The authenticated profile endpoint returns extended user fields."""
+        user.bio = 'Python developer'
+        user.location = 'Port Harcourt'
+        user.website = 'https://example.com'
+        user.github_username = 'testgithub'
+        user.twitter_handle = 'testtwitter'
+        user.save()
+
+        user.profile.job_title = 'Software Engineer'
+        user.profile.company = 'Example Ltd'
+        user.profile.skills = ['Python', 'Django']
+        user.profile.languages = ['English']
+        user.profile.experience_years = 3
+        user.profile.linkedin_url = 'https://linkedin.com/in/test'
+        user.profile.portfolio_url = 'https://portfolio.example.com'
+        user.profile.save()
+
         api_client.force_authenticate(user=user)
-        
+        response = api_client.get('/api/users/me/')
+
+        assert response.status_code == 200
+
+        assert response.data['first_name'] == 'Test'
+        assert response.data['last_name'] == 'User'
+        assert response.data['bio'] == 'Python developer'
+        assert response.data['location'] == 'Port Harcourt'
+        assert response.data['website'] == 'https://example.com'
+        assert response.data['github_username'] == 'testgithub'
+        assert response.data['twitter_handle'] == 'testtwitter'
+
+        assert response.data['profile'] is not None
+        assert response.data['profile']['job_title'] == 'Software Engineer'
+        assert response.data['profile']['company'] == 'Example Ltd'
+        assert response.data['profile']['skills'] == ['Python', 'Django']
+        assert response.data['profile']['languages'] == ['English']
+        assert response.data['profile']['experience_years'] == 3
+        assert response.data['profile']['linkedin_url'] == 'https://linkedin.com/in/test'
+        assert response.data['profile']['portfolio_url'] == 'https://portfolio.example.com'
+
+    def test_me_returns_null_when_professional_profile_is_missing(self, api_client):
+        """The authenticated profile endpoint handles a missing UserProfile."""
+        user = User.objects.create_user(
+            username='no-profile',
+            email='no-profile@example.com',
+            password='pass123',
+        )
+
+        api_client.force_authenticate(user=user)
+        response = api_client.get('/api/users/me/')
+
+        assert response.status_code == 200
+        assert response.data['username'] == 'no-profile'
+        assert response.data['profile'] is None
+
+    def test_update_user_profile(self, api_client, user):
+        """Test updating user profile, including nested professional details."""
+        api_client.force_authenticate(user=user)
+
         data = {
             'bio': 'Updated bio',
-            'location': 'New York',
+            'location': 'Port Harcourt',
             'profile': {
                 'job_title': 'Software Engineer',
-                'skills': ['Python', 'Django', 'React']
+                'company': 'Example Ltd',
+                'skills': ['Python', 'Django', 'React'],
+                'languages': ['English'],
+                'experience_years': 3,
+                'linkedin_url': 'https://linkedin.com/in/test',
+                'portfolio_url': 'https://portfolio.example.com',
             }
         }
-        
-        response = api_client.patch(f'/api/users/{user.id}/', data, format='json')
+
+        response = api_client.patch(
+            f'/api/users/{user.id}/',
+            data,
+            format='json'
+        )
+
         assert response.status_code == 200
-        
+        assert response.data['profile']['job_title'] == 'Software Engineer'
+        assert response.data['profile']['company'] == 'Example Ltd'
+        assert response.data['profile']['skills'] == ['Python', 'Django', 'React']
+
         user.refresh_from_db()
+        user.profile.refresh_from_db()
+
         assert user.bio == 'Updated bio'
+        assert user.location == 'Port Harcourt'
         assert user.profile.job_title == 'Software Engineer'
-    
+        assert user.profile.company == 'Example Ltd'
+        assert user.profile.skills == ['Python', 'Django', 'React']
+        assert user.profile.languages == ['English']
+        assert user.profile.experience_years == 3
+        assert user.profile.linkedin_url == 'https://linkedin.com/in/test'
+        assert user.profile.portfolio_url == 'https://portfolio.example.com'
+
     def test_cannot_delete_other_user(self, api_client):
         """Test that users cannot delete another user's account."""
         user1 = User.objects.create_user(
@@ -189,6 +477,7 @@ class TestUserProfile:
         followed.followers_count = 1
         other_user.following_count = 1
         other_user.followers_count = 1
+
         User.objects.bulk_update(
             [follower, followed, other_user],
             ['following_count', 'followers_count']
@@ -202,22 +491,53 @@ class TestUserProfile:
 
         for user in (follower, followed, other_user):
             user.refresh_from_db()
+
             assert user.following_count == Follow.objects.filter(
                 follower=user
             ).count()
+
             assert user.followers_count == Follow.objects.filter(
                 following=user
             ).count()
 
     def test_cannot_update_other_user(self, api_client):
-        """Test that users cannot update other users' profiles"""
-        user1 = User.objects.create_user(username='user1', email='user1@example.com', password='pass123')
-        user2 = User.objects.create_user(username='user2', email='user2@example.com', password='pass123')
-        
+        """Users cannot update another user's account or professional profile."""
+        user1 = User.objects.create_user(
+            username='user1',
+            email='user1@example.com',
+            password='pass123'
+        )
+        user2 = User.objects.create_user(
+            username='user2',
+            email='user2@example.com',
+            password='pass123'
+        )
+        UserProfile.objects.create(
+            user=user2,
+            job_title='Original Job Title'
+        )
+
         api_client.force_authenticate(user=user1)
-        response = api_client.patch(f'/api/users/{user2.id}/', {'bio': 'Hacked'}, format='json')
-        
+
+        response = api_client.patch(
+            f'/api/users/{user2.id}/',
+            {
+                'bio': 'Hacked',
+                'profile': {
+                    'job_title': 'Unauthorized Change'
+                }
+            },
+            format='json'
+        )
+
         assert response.status_code == 403
+
+        user2.refresh_from_db()
+        user2.profile.refresh_from_db()
+
+        assert user2.bio == ''
+        assert user2.profile.job_title == 'Original Job Title'
+
 
 
 @pytest.mark.django_db

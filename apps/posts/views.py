@@ -270,7 +270,10 @@ class CommentViewSet(viewsets.ModelViewSet):
     """ViewSet for managing comments"""
     queryset = Comment.objects.select_related('author', 'post').all()
     serializer_class = CommentSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [
+        IsAuthenticatedOrReadOnly,
+        IsAuthorOrReadOnly,
+    ]
     
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -327,6 +330,38 @@ class CommentViewSet(viewsets.ModelViewSet):
         
         return Response(
             {'message': 'Already liked', 'likes_count': comment.likes_count},
+            status=status.HTTP_200_OK
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def unlike(self, request, pk=None):
+        """Unlike a comment"""
+        comment = self.get_object()
+
+        deleted_count, _ = Like.objects.filter(
+            user=request.user,
+            content_type='comment',
+            object_id=comment.id
+        ).delete()
+
+        if deleted_count:
+            comment.likes_count = F('likes_count') - 1
+            comment.save(update_fields=['likes_count'])
+            comment.refresh_from_db()
+
+            return Response(
+                {
+                    'message': 'Comment unliked',
+                    'likes_count': comment.likes_count
+                },
+                status=status.HTTP_200_OK
+            )
+
+        return Response(
+            {
+                'message': 'Comment was not liked',
+                'likes_count': comment.likes_count
+            },
             status=status.HTTP_200_OK
         )
 

@@ -1,7 +1,10 @@
+
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+from PIL import Image, UnidentifiedImageError
 
 from .models import UserProfile
 
@@ -121,11 +124,13 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
-    """Serializer for user details."""
+    """Serializer for user details, including professional information."""
 
     total_followers = serializers.IntegerField(read_only=True)
     total_following = serializers.IntegerField(read_only=True)
     total_posts = serializers.IntegerField(read_only=True)
+
+    profile = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -133,19 +138,72 @@ class UserSerializer(serializers.ModelSerializer):
             'id',
             'username',
             'email',
+            'first_name',
+            'last_name',
             'avatar',
             'bio',
+            'location',
+            'website',
+            'github_username',
+            'twitter_handle',
+            'profile',
             'total_followers',
             'total_following',
             'total_posts',
         )
         read_only_fields = ('id',)
 
+    def get_profile(self, obj):
+        """Return professional profile data when a profile exists."""
+
+        try:
+            profile = obj.profile
+        except UserProfile.DoesNotExist:
+            return None
+
+        return UserProfileSerializer(profile).data
+
 
 class UserUpdateSerializer(serializers.ModelSerializer):
     """Serializer for updating user and extended profile information."""
 
     profile = UserProfileSerializer(required=False)
+    def validate_avatar(self, value):
+        """Validate uploaded profile images."""
+
+        # Allow users to remove their profile picture.
+        if value is None:
+            return value
+
+        max_size = 5 * 1024 * 1024
+        allowed_formats = {"JPEG", "PNG", "WEBP"}
+
+        if value.size > max_size:
+            raise serializers.ValidationError(
+                "Profile picture must not exceed 5 MB."
+            )
+
+        try:
+            image = Image.open(value)
+            image.verify()
+
+            if image.format not in allowed_formats:
+                raise serializers.ValidationError(
+                    "Only JPEG, PNG, and WebP images are accepted."
+                )
+
+        except UnidentifiedImageError:
+            raise serializers.ValidationError(
+                "Please upload a valid image."
+            )
+        except OSError:
+            raise serializers.ValidationError(
+                "The uploaded image is corrupted or invalid."
+            )
+        finally:
+            value.seek(0)
+
+        return value
 
     class Meta:
         model = User
@@ -161,6 +219,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             'profile',
         )
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         """Update user fields and, when supplied, nested profile fields."""
 

@@ -1,3 +1,4 @@
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, Q, F
@@ -39,7 +40,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if self.action == 'create':
             return [permissions.AllowAny()]
 
-        if self.action in ['update', 'partial_update', 'destroy']:
+        if self.action in ['update', 'partial_update', 'destroy', 'me']:
             return [permissions.IsAuthenticated()]
 
         return [permissions.IsAuthenticatedOrReadOnly()]
